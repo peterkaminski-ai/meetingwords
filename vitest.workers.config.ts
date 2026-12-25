@@ -13,7 +13,6 @@ export default defineWorkersProject({
         miniflare: { compatibilityDate: "2025-09-01" },
         // Open WebSockets and per-test storage isolation don't mix; each test
         // makes its own document instead.
-        singleWorker: true,
         isolatedStorage: false,
       },
     },

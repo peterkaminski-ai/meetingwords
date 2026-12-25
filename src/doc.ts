@@ -22,7 +22,7 @@ import type {
   ServerMutationMessage,
   ShareAccess,
 } from "./collab/types";
-import { shortId } from "./auth";
+import { isGuestId, shortId } from "./auth";
 import { registryStub } from "./registry";
 import { H_ACCESS, H_AGENT, H_GUEST_ID, H_GUEST_NAME, H_ROLE, type Env } from "./env";
 
@@ -53,6 +53,15 @@ type ConnState = {
   guestId: string | null;
   selection?: unknown;
 };
+
+/** Author id on every comment by the owner or an agent. Never a valid guest id. */
+const OWNER_AUTHOR_ID = "__owner__";
+
+/** The caller's guest id, checked here as well as in the Worker. */
+function guestIdOf(request: Request): string | null {
+  const value = request.headers.get(H_GUEST_ID);
+  return value !== null && isGuestId(value) ? value : null;
+}
 
 /** What a caller may do, in rising order. Each route names the least it needs. */
 const LEVEL = { nothing: 0, view: 1, comment: 2, edit: 3, owner: 4 } as const;
@@ -288,7 +297,7 @@ export class Doc extends DurableObject<Env> {
       access: role === "owner" ? "owner" : meta.shareAccess,
       name: role === "owner" ? "Owner" : guestName || "Anonymous",
       color: CURSOR_COLORS[this.colorIndex++ % CURSOR_COLORS.length],
-      guestId: request.headers.get(H_GUEST_ID),
+      guestId: guestIdOf(request),
     };
 
     this.ctx.acceptWebSocket(server);
@@ -554,7 +563,7 @@ export class Doc extends DurableObject<Env> {
         serverCounter: collab.serverCounter,
         ...(includeCollab ? { collab: { idList: collab.idList.save() } } : {}),
       },
-      threads: this.threads ?? [],
+      threads: this.threadsFor(request),
     });
   }
 
@@ -761,15 +770,28 @@ export class Doc extends DurableObject<Env> {
     if (role === "owner") {
       const agent = request.headers.get(H_AGENT);
       return {
-        authorId: "__owner__",
+        authorId: OWNER_AUTHOR_ID,
         authorName: agent ? decodeURIComponent(agent) : "Owner",
         isOwner: true,
       };
     }
-    const guestId = request.headers.get(H_GUEST_ID);
+    const guestId = guestIdOf(request);
     const guestName = decodeURIComponent(request.headers.get(H_GUEST_NAME) || "");
     if (!guestId || !guestName) return null;
     return { authorId: guestId, authorName: guestName, isOwner: false };
+  }
+
+  /**
+   * The threads as this caller may see them. A guest's author id is what
+   * proves a comment is theirs, so only the owner is sent author ids.
+   */
+  private threadsFor(request: Request): unknown[] {
+    const threads = this.threads ?? [];
+    if (callerLevel(request) === LEVEL.owner) return threads;
+    return threads.map((thread) => ({
+      ...thread,
+      messages: thread.messages.map(({ authorId: _, ...message }) => message),
+    }));
   }
 
   private async handleThreadCreate(request: Request): Promise<Response> {
@@ -821,7 +843,7 @@ export class Doc extends DurableObject<Env> {
     this.touch();
     await this.flushPersist();
     this.broadcastThreadsUpdated();
-    return json({ ok: true, thread: { id: thread.id }, threads: this.threads });
+    return json({ ok: true, thread: { id: thread.id }, threads: this.threadsFor(request) });
   }
 
   private async handleThreadOp(request: Request, threadId: string, isReply: boolean): Promise<Response> {
@@ -853,7 +875,7 @@ export class Doc extends DurableObject<Env> {
       this.touch();
       await this.flushPersist();
       this.broadcastThreadsUpdated();
-      return json({ ok: true, threads: this.threads });
+      return json({ ok: true, threads: this.threadsFor(request) });
     }
 
     if (!isReply && request.method === "PATCH") {
@@ -864,7 +886,7 @@ export class Doc extends DurableObject<Env> {
       this.touch();
       await this.flushPersist();
       this.broadcastThreadsUpdated();
-      return json({ ok: true, threads: this.threads });
+      return json({ ok: true, threads: this.threadsFor(request) });
     }
 
     if (!isReply && request.method === "DELETE") {
@@ -873,7 +895,7 @@ export class Doc extends DurableObject<Env> {
       this.touch();
       await this.flushPersist();
       this.broadcastThreadsUpdated();
-      return json({ ok: true, threads: this.threads });
+      return json({ ok: true, threads: this.threadsFor(request) });
     }
 
     return json({ ok: false, error: "Not found." }, 404);
@@ -917,7 +939,7 @@ export class Doc extends DurableObject<Env> {
     this.touch();
     await this.flushPersist();
     this.broadcastThreadsUpdated();
-    return json({ ok: true, threads: this.threads });
+    return json({ ok: true, threads: this.threadsFor(request) });
   }
 
   private canManageThread(

@@ -53,6 +53,16 @@ export function isShortId(value: string): boolean {
   return /^[a-z0-9]{1,64}$/.test(value);
 }
 
+/**
+ * Whether text can be a guest's id. We issue shortId(16), but a gatehouse in
+ * front may set its own (`forge-<login>`) and scripts choose theirs, so this
+ * allows any plain token. It must start with a letter or digit, which keeps
+ * it apart from reserved author ids like the owner's.
+ */
+export function isGuestId(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
+}
+
 async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<ArrayBuffer> {
   const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
   return crypto.subtle.deriveBits(

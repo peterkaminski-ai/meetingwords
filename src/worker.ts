@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { AGENT_GUIDE } from "./agent-guide";
-import { hashPassword, isShortId, randomToken, sha256Hex, shortId, verifyPassword } from "./auth";
+import { hashPassword, isGuestId, isShortId, randomToken, sha256Hex, shortId, verifyPassword } from "./auth";
 import {
   LOGIN_THROTTLE_KEY,
   SETUP_TOKEN_EXPIRES_KEY,
@@ -198,6 +198,27 @@ function idParam(c: Ctx, name: "threadId" | "messageId"): string | null {
 
 const notFound = (c: Ctx) => c.json({ ok: false, error: "Not found." }, 404);
 
+/** The visitor's guest id, if their cookie holds a usable one. */
+function guestIdOf(c: Ctx): string | null {
+  const value = getCookie(c, GUEST_ID_COOKIE);
+  return value !== undefined && isGuestId(value) ? value : null;
+}
+
+/** Set the internal headers a DO trusts, dropping any the client sent itself. */
+function setCallerHeaders(c: Ctx, headers: Headers, role: "owner" | "guest", access: "owner" | ShareAccess) {
+  const sent: string[] = [];
+  headers.forEach((_, name) => sent.push(name));
+  for (const name of sent) {
+    if (name.toLowerCase().startsWith("x-mw-")) headers.delete(name);
+  }
+  headers.set(H_ROLE, role);
+  headers.set(H_ACCESS, access);
+  const guestId = guestIdOf(c);
+  if (guestId) headers.set(H_GUEST_ID, guestId);
+  const guestName = getCookie(c, GUEST_NAME_COOKIE);
+  if (guestName) headers.set(H_GUEST_NAME, encodeURIComponent(guestName));
+}
+
 /** Forward a request to a DO with the caller's verified role attached. */
 async function forwardToDoc(
   c: Ctx,
@@ -211,14 +232,9 @@ async function forwardToDoc(
   },
 ): Promise<Response> {
   const headers = new Headers();
-  headers.set(H_ROLE, init.role);
-  headers.set(H_ACCESS, init.access);
+  setCallerHeaders(c, headers, init.role, init.access);
   const agentLabel = c.get("agentLabel");
   if (agentLabel) headers.set(H_AGENT, encodeURIComponent(agentLabel));
-  const guestId = getCookie(c, GUEST_ID_COOKIE);
-  if (guestId) headers.set(H_GUEST_ID, guestId);
-  const guestName = getCookie(c, GUEST_NAME_COOKIE);
-  if (guestName) headers.set(H_GUEST_NAME, encodeURIComponent(guestName));
   if (init.body) headers.set("content-type", "application/json");
 
   const stub = docStub(c, docId);
@@ -637,7 +653,7 @@ app.post("/api/share/:shareId/identity", async (c) => {
     .slice(0, 60);
   if (!name) return c.json({ ok: false, error: "Name is required." }, 400);
   const secure = new URL(c.req.url).protocol === "https:";
-  if (!getCookie(c, GUEST_ID_COOKIE)) {
+  if (!guestIdOf(c)) {
     setCookie(c, GUEST_ID_COOKIE, shortId(16), {
       httpOnly: true,
       sameSite: "Lax",
@@ -730,12 +746,7 @@ app.get("/ws", async (c) => {
   }
 
   const headers = new Headers(c.req.raw.headers);
-  headers.set(H_ROLE, role);
-  headers.set(H_ACCESS, access);
-  const guestId = getCookie(c, GUEST_ID_COOKIE);
-  if (guestId) headers.set(H_GUEST_ID, guestId);
-  const guestName = getCookie(c, GUEST_NAME_COOKIE);
-  if (guestName) headers.set(H_GUEST_NAME, encodeURIComponent(guestName));
+  setCallerHeaders(c, headers, role, access);
 
   const stub = docStub(c, targetDocId);
   return stub.fetch("https://do/ws", { method: "GET", headers });
