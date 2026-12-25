@@ -48,6 +48,11 @@ export function shortId(length = 10): string {
   return s;
 }
 
+/** Whether text could have come from shortId. */
+export function isShortId(value: string): boolean {
+  return /^[a-z0-9]{1,64}$/.test(value);
+}
+
 async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<ArrayBuffer> {
   const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
   return crypto.subtle.deriveBits(

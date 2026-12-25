@@ -54,6 +54,46 @@ type ConnState = {
   selection?: unknown;
 };
 
+/** What a caller may do, in rising order. Each route names the least it needs. */
+const LEVEL = { nothing: 0, view: 1, comment: 2, edit: 3, owner: 4 } as const;
+type Level = (typeof LEVEL)[keyof typeof LEVEL];
+
+/** The caller's level, from the Worker's headers. Anything unexpected is nothing. */
+function callerLevel(request: Request): Level {
+  const role = request.headers.get(H_ROLE);
+  const access = request.headers.get(H_ACCESS);
+  if (role === "owner") return access === "owner" ? LEVEL.owner : LEVEL.nothing;
+  if (role !== "guest") return LEVEL.nothing;
+  if (access === "view" || access === "comment" || access === "edit") return LEVEL[access];
+  return LEVEL.nothing;
+}
+
+/**
+ * The level each internal route needs; null when there is no such route.
+ * The Worker checks access before it forwards. This is the document's own
+ * check, so that neither depends on the other being right.
+ */
+function requiredLevel(method: string, path: string): Level | null {
+  switch (`${method} ${path}`) {
+    case "GET /ws":
+    case "GET /state":
+    case "GET /read":
+    case "GET /changes":
+      return LEVEL.view;
+    case "POST /threads":
+      return LEVEL.comment;
+    case "POST /edit":
+      return LEVEL.edit;
+    case "POST /init":
+    case "PUT /doc":
+    case "DELETE /doc":
+      return LEVEL.owner;
+  }
+  // Who may change which comment is decided per thread and message below.
+  if (/^\/(threads|messages)\//.test(path)) return LEVEL.comment;
+  return null;
+}
+
 type OplogEntry = { c: number; op: AppliedOp };
 
 const CURSOR_COLORS = ["#4285f4", "#ea4335", "#34a853", "#f4b400", "#9c27b0", "#ff6d00", "#00bcd4", "#e91e63"];
@@ -174,6 +214,10 @@ export class Doc extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    const needed = requiredLevel(request.method, path);
+    if (needed === null) return json({ ok: false, error: "Not found." }, 404);
+    if (callerLevel(request) < needed) return json({ ok: false, error: "Not allowed." }, 403);
 
     if (path === "/init" && request.method === "POST") {
       return this.handleInit(request);

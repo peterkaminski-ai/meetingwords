@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { AGENT_GUIDE } from "./agent-guide";
-import { hashPassword, randomToken, sha256Hex, shortId, verifyPassword } from "./auth";
+import { hashPassword, isShortId, randomToken, sha256Hex, shortId, verifyPassword } from "./auth";
 import {
   LOGIN_THROTTLE_KEY,
   SETUP_TOKEN_EXPIRES_KEY,
@@ -185,6 +185,18 @@ async function resolveShare(
   }
   return row;
 }
+
+/**
+ * A thread or message id from the URL, safe to build an internal path with,
+ * or null. Route params arrive percent-decoded, so one can hold any text at
+ * all; anything that isn't an id we could have issued is simply not found.
+ */
+function idParam(c: Ctx, name: "threadId" | "messageId"): string | null {
+  const value = c.req.param(name);
+  return value !== undefined && isShortId(value) ? value : null;
+}
+
+const notFound = (c: Ctx) => c.json({ ok: false, error: "Not found." }, 404);
 
 /** Forward a request to a DO with the caller's verified role attached. */
 async function forwardToDoc(
@@ -541,7 +553,9 @@ app.post("/api/docs/:id/threads", async (c) => {
 app.post("/api/docs/:id/threads/:threadId/replies", async (c) => {
   const denied = await requireOwnerApi(c);
   if (denied) return denied;
-  return forwardToDoc(c, c.req.param("id"), `/threads/${c.req.param("threadId")}/replies`, {
+  const threadId = idParam(c, "threadId");
+  if (threadId === null) return notFound(c);
+  return forwardToDoc(c, c.req.param("id"), `/threads/${threadId}/replies`, {
     method: "POST",
     body: await c.req.text(),
     role: "owner",
@@ -552,7 +566,9 @@ app.post("/api/docs/:id/threads/:threadId/replies", async (c) => {
 app.on(["PATCH", "DELETE"], "/api/docs/:id/threads/:threadId", async (c) => {
   const denied = await requireOwnerApi(c);
   if (denied) return denied;
-  return forwardToDoc(c, c.req.param("id"), `/threads/${c.req.param("threadId")}`, {
+  const threadId = idParam(c, "threadId");
+  if (threadId === null) return notFound(c);
+  return forwardToDoc(c, c.req.param("id"), `/threads/${threadId}`, {
     method: c.req.method,
     body: c.req.method === "PATCH" ? await c.req.text() : null,
     role: "owner",
@@ -563,7 +579,9 @@ app.on(["PATCH", "DELETE"], "/api/docs/:id/threads/:threadId", async (c) => {
 app.on(["PATCH", "DELETE"], "/api/docs/:id/messages/:messageId", async (c) => {
   const denied = await requireOwnerApi(c);
   if (denied) return denied;
-  return forwardToDoc(c, c.req.param("id"), `/messages/${c.req.param("messageId")}`, {
+  const messageId = idParam(c, "messageId");
+  if (messageId === null) return notFound(c);
+  return forwardToDoc(c, c.req.param("id"), `/messages/${messageId}`, {
     method: c.req.method,
     body: c.req.method === "PATCH" ? await c.req.text() : null,
     role: "owner",
@@ -646,7 +664,9 @@ app.post("/api/share/:shareId/threads", async (c) => {
 app.post("/api/share/:shareId/threads/:threadId/replies", async (c) => {
   const share = await resolveShare(c, c.req.param("shareId"), "comment");
   if (share instanceof Response) return share;
-  return forwardToDoc(c, share.id, `/threads/${c.req.param("threadId")}/replies`, {
+  const threadId = idParam(c, "threadId");
+  if (threadId === null) return notFound(c);
+  return forwardToDoc(c, share.id, `/threads/${threadId}/replies`, {
     method: "POST",
     body: await c.req.text(),
     role: "guest",
@@ -657,7 +677,9 @@ app.post("/api/share/:shareId/threads/:threadId/replies", async (c) => {
 app.on(["PATCH", "DELETE"], "/api/share/:shareId/threads/:threadId", async (c) => {
   const share = await resolveShare(c, c.req.param("shareId"), "comment");
   if (share instanceof Response) return share;
-  return forwardToDoc(c, share.id, `/threads/${c.req.param("threadId")}`, {
+  const threadId = idParam(c, "threadId");
+  if (threadId === null) return notFound(c);
+  return forwardToDoc(c, share.id, `/threads/${threadId}`, {
     method: c.req.method,
     body: c.req.method === "PATCH" ? await c.req.text() : null,
     role: "guest",
@@ -668,7 +690,9 @@ app.on(["PATCH", "DELETE"], "/api/share/:shareId/threads/:threadId", async (c) =
 app.on(["PATCH", "DELETE"], "/api/share/:shareId/messages/:messageId", async (c) => {
   const share = await resolveShare(c, c.req.param("shareId"), "comment");
   if (share instanceof Response) return share;
-  return forwardToDoc(c, share.id, `/messages/${c.req.param("messageId")}`, {
+  const messageId = idParam(c, "messageId");
+  if (messageId === null) return notFound(c);
+  return forwardToDoc(c, share.id, `/messages/${messageId}`, {
     method: c.req.method,
     body: c.req.method === "PATCH" ? await c.req.text() : null,
     role: "guest",

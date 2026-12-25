@@ -29,7 +29,7 @@ Contributors are credited in [NOTICE](NOTICE). Substantial contributors addition
 
 ## Practical notes
 
-- Match the codebase's idiom: comment density, naming, test style (`test/` is pure unit tests). Run `npm run typecheck && npm test` before submitting.
+- Match the codebase's idiom: comment density, naming, test style (`test/` is pure unit tests; `test/worker/` runs the Worker and its Durable Objects locally). Run `npm run typecheck && npm test` before submitting.
 - The core stays deliberately small and runtime-pure (Cloudflare/workerd only, no hosted-service dependencies). Service-layer ideas belong in an issue, not a core PR — the service layer is a separate, private codebase.
 - Security reports: email support@meetingwords.com rather than opening a public issue.
 
