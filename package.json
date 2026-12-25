@@ -1,6 +1,6 @@
 {
   "name": "meetingwords",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "license": "CPAL-1.0",
   "description": "Where people and agents meet in a document — serverless collaborative markdown on Cloudflare",
